@@ -287,7 +287,7 @@ def render_pdf(blocks: list, title: str = "EIS analysis report") -> ReportPDF:
     return pdf
 
 
-def save_report(pdf: ReportPDF, name_hint: str) -> str:
+def save_pdf(pdf: ReportPDF, name_hint: str) -> str:
     """Write the PDF to results/reports/<name>_<timestamp>.pdf, return its path."""
     _ensure_dirs()
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")

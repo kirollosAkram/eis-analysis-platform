@@ -29,7 +29,7 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Inches, Pt, RGBColor
 
 from .latex_text import FORMULA_DPI, png_size, render_formula_png, rich_segments
-from .report_export import REPORT_DIR, _ensure_dirs, safe_name
+from .report_pdf import REPORT_DIR, _ensure_dirs, safe_name
 
 GREY = RGBColor(110, 110, 110)
 PAGE_TEXT_WIDTH_CM = 17.0          # A4 (21 cm) minus 2 cm margins on each side

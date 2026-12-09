@@ -20,14 +20,10 @@ from analysis.metrics import rmse_complex, chi_square
 from analysis.interpretation import characteristic_frequency, interpret_randles, cell_constant_parallel_plate, compare_fc_fapex
 from analysis.features import extract_features
 from export.eis_report import build_eis_report_blocks
-from export.report_export import render_pdf, save_report, figure_to_png
+from export.report_pdf import render_pdf, save_pdf, figure_to_png
 from export.report_docx import render_docx, save_docx 
 
-# Report formats offered in the export list: label -> MIME type of the download
-REPORT_FORMATS = {
-    "PDF": "application/pdf",
-    "Word (.docx)": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-}
+
 
 # ---------------------------------------------------------
 # Streamlit page config
@@ -456,6 +452,13 @@ if uploaded_file is not None:
         # -----------------------------------------------------
         # Export the whole analysis as a PDF report
         # -----------------------------------------------------
+        
+        # Report formats offered in the export list: label -> MIME type of the download
+        REPORT_FORMATS = {
+                    "PDF": "application/pdf",
+                    "Word (.docx)": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                     }
+
         st.subheader("Export report")
         st.caption(
             "PDF and Word report with the fit parameters, the measured features, "
@@ -485,7 +488,7 @@ if uploaded_file is not None:
                 # 2) how it is drawn: only the chosen format is created
                 base_name = f"{Path(uploaded_file.name).stem}_{model_name}"
                 if export_format == "PDF":
-                    path = save_report(render_pdf(blocks), base_name)
+                    path = save_pdf(render_pdf(blocks), base_name)
                 else:
                     path = save_docx(render_docx(blocks), base_name)
 
