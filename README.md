@@ -195,7 +195,7 @@ The analysis can be exported as a **PDF** or a **Word (.docx)** report. The user
 The key design decision is to **write the report content only once**. The export is split into three layers:
 
 ```
- Analysis results                    eis_report.py                 report_export.py  → PDF
+ Analysis results                    eis_report.py                 report_pdf.py  → PDF
  (fit, features,   ───────►  list of "blocks" (WHAT)  ───────► interpretation, figures)
                                      │                           report_docx.py    → Word
                                      └── latex_text.py (math helpers shared by both renderers)
@@ -204,7 +204,7 @@ The key design decision is to **write the report content only once**. The export
 | File | Role |
 |---|---|
 | `eis_report.py` | Decides **what** goes in the report. It draws nothing: it returns a list of *blocks* (plain tuples such as `("h2", text)`, `("kv", label, value)`, `("formula", latex)`, `("figures", [...])`, `("group", [...])`). All numbers come from the existing modules; nothing is recomputed. |
-| `report_export.py` | PDF renderer based on `fpdf2`: an A4 page with a footer, semantic write helpers, formulas as images, figures side by side, and `unbreakable()` groups so that a result is never split across two pages. |
+| `report_pdf.py` | PDF renderer based on `fpdf2`: an A4 page with a footer, semantic write helpers, formulas as images, figures side by side, and `unbreakable()` groups so that a result is never split across two pages. |
 | `report_docx.py` | Word renderer based on `python-docx`: it draws **the same blocks**, so the PDF and the Word file always have the same content. Inline math uses real Word subscript/superscript runs (editable text). |
 | `latex_text.py` | Math helpers shared by both renderers (see below). |
 
