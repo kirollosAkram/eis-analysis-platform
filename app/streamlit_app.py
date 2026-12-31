@@ -16,14 +16,30 @@ sys.path.insert(0, str(src_path))
 from processing.preprocessing import preprocess_impedance
 from models.equivalent_circuits import Z_resistor, Z_capacitor, Z_rc_series, Z_randles
 from analysis.fitting import fit_model
-from analysis.metrics import rmse_complex, chi_square
+from analysis.metrics import (
+    rmse_complex, mae_complex, relative_errors, pseudo_chi_square,
+)
 from analysis.interpretation import characteristic_frequency, interpret_randles, cell_constant_parallel_plate, compare_fc_fapex
 from analysis.features import extract_features
 from export.eis_report import build_eis_report_blocks
 from export.report_pdf import render_pdf, save_pdf, figure_to_png
 from export.report_docx import render_docx, save_docx 
 
+# Report formats offered in the export list: label -> MIME type of the download
+REPORT_FORMATS = {
+    "PDF": "application/pdf",
+    "Word (.docx)": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+}
 
+# What each fitted parameter stands for. The key is the label used in param_labels.
+# "circuit" is its role in the model; "meaning" is only a POSSIBLE physical reading.
+PARAM_INFO = {
+    "R": ("Resistance", "Depends on the system being measured"),
+    "C": ("Ideal capacitance", "Depends on the system being measured"),
+    "R_s": ("Series resistance", "Mostly electrolyte, plus contacts and wires"),
+    "R_{ct}": ("Resistance in parallel with the capacitor", "Charge-transfer resistance"),
+    "C_{dl}": ("Capacitance in parallel with the resistor", "Double-layer capacitance"),
+}
 
 # ---------------------------------------------------------
 # Streamlit page config
@@ -124,8 +140,9 @@ if uploaded_file is not None:
     st.subheader("Raw data preview")
     st.dataframe(df_raw.head())
 
-    # Preprocess using your wrapper
-    df_proc = preprocess_impedance(df_raw, smooth=True, window=5)
+    # Clean the data but do NOT smooth it: the fit and the error measures
+    # must describe the measured points themselves
+    df_proc = preprocess_impedance(df_raw, smooth=False)
 
     # Extract arrays as pure NumPy
     frequencies = df_proc["frequency"].to_numpy(dtype=float)
@@ -209,7 +226,7 @@ if uploaded_file is not None:
     
     if df_proc.isna().any().any() or not np.isfinite(df_proc.values).all():
       st.error("Fitting failed: your data contains NaN or infinite values. "
-             "This usually happens due to smoothing or missing values in the CSV.")
+             "This usually happens because of invalid values in the CSV.")
       st.stop()
     
     # ---------------------------------------------------------
@@ -217,17 +234,10 @@ if uploaded_file is not None:
     # ---------------------------------------------------------
     st.subheader("Model-free features (from the data, no fit)")
 
-    # Use UNSMOOTHED data here: smoothing + dropna() removes the outermost
-    # frequency points, and the intercepts depend exactly on those points.
-    df_feat = preprocess_impedance(df_raw, smooth=False)
-    f_feat = df_feat["frequency"].to_numpy(dtype=float)
-    Z_feat = (df_feat["real"].to_numpy(dtype=float)
-              + 1j * df_feat["imag"].to_numpy(dtype=float))
-    
     feat = None
 
     try:
-        feat = extract_features(f_feat, Z_feat)
+        feat = extract_features(frequencies, Z_data)
 
         c1, c2, c3, c4 = st.columns(4)
         c1.metric("$R_{high}$", f"{feat.R_high:.4g} Ω")
@@ -268,7 +278,11 @@ if uploaded_file is not None:
             popt, pcov = fit_model(frequencies, Z_data, model_func, initial_params)
             Z_fit = model_func(frequencies, *popt)
 
-            st.session_state.fit_results = {"popt": popt, "pcov": pcov, "Z_fit": Z_fit}
+            # model_name is stored so old values are never shown under new names
+            st.session_state.fit_results = {
+                "popt": popt, "pcov": pcov, "Z_fit": Z_fit, "model_name": model_name,
+                "data_name": uploaded_file.name,
+            }
 
         except Exception as e:
             st.error(f"Fitting failed: {e}")
@@ -283,7 +297,11 @@ if uploaded_file is not None:
 
     stale_fit = (
         st.session_state.fit_results is not None
-        and len(st.session_state.fit_results["Z_fit"]) != len(Z_data)
+        and (
+            len(st.session_state.fit_results["Z_fit"]) != len(Z_data)
+            or st.session_state.fit_results.get("model_name") != model_name
+            or st.session_state.fit_results.get("data_name") != uploaded_file.name
+        )
     )
     if stale_fit:
         st.session_state.fit_results = None
@@ -295,14 +313,50 @@ if uploaded_file is not None:
 
         st.subheader("Fitting results")
 
-        for i, p in enumerate(popt):
-            st.write(f"$p_{i+1} = {p:.4g}$")
+        # Standard error of each parameter: square root of the covariance diagonal
+        std_err = np.sqrt(np.diag(st.session_state.fit_results["pcov"]))
+
+        # A Markdown table, so that the $...$ labels are rendered as math
+        table = [
+            "| Parameter | Fitted value | Standard error | Role in the circuit | Possible physical meaning |",
+            "|---|---|---|---|---|",
+        ]
+        for (label, unit), value, err in zip(param_labels, popt, std_err):
+            circuit, meaning = PARAM_INFO[label]
+            table.append(
+                f"| ${label}$ | {value:.4g} {unit} | ± {err:.2g} {unit} | {circuit} | {meaning} |"
+            )
+        st.markdown("\n".join(table))
+        st.caption(
+            "The physical meaning holds only if the chosen circuit describes your system. "
+            "The standard error shows how tightly the fit fixes a value under this model; "
+            "it does not show that the model is correct."
+        )
+
+        # -----------------------------------------------------
+        # Error measures: how far is the fitted curve from the data?
+        # -----------------------------------------------------
+        st.markdown("**Fit error**")
 
         rmse_val = rmse_complex(Z_data, Z_fit)
-        chi2_val = chi_square(Z_data, Z_fit)
+        mae_val = mae_complex(Z_data, Z_fit)
 
-        st.markdown(f"- **RMSE (complex):** `{rmse_val:.4g} Ω`")
-        st.markdown(f"- **χ² (σ=1):** `{chi2_val:.4g}`")
+        rel_err = relative_errors(Z_data, Z_fit)
+        worst = np.argmax(rel_err)               # index of the worst point
+        pseudo_chi2 = pseudo_chi_square(Z_data, Z_fit)
+
+        e1, e2, e3, e4, e5 = st.columns(5)
+        e1.metric("RMSE", f"{rmse_val:.4g} Ω",
+                  help="Root mean square distance. Large errors weigh more.")
+        e2.metric("MAE", f"{mae_val:.4g} Ω",
+                  help="Average distance between data and fit.")
+        e3.metric("Mean relative error", f"{100 * rel_err.mean():.3g} %",
+                  help="Average of |Z_data - Z_fit| / |Z_data|.")
+        e4.metric("Max relative error", f"{100 * rel_err[worst]:.3g} %",
+                  help="The worst single point.")
+        e5.metric("Pseudo χ²", f"{pseudo_chi2:.3g}",
+                  help="Sum of squared relative errors. 0 = perfect, no upper limit.")
+        st.caption(f"Worst point at {frequencies[worst]:.4g} Hz.")
 
         # Defaults for the report; the Randles block below fills them in.
         # The report simply skips what is empty.
@@ -423,6 +477,22 @@ if uploaded_file is not None:
 
         ax_nyq_fit.grid(True)
         ax_nyq_fit.legend()
+
+        # Error summary, placed outside the axes so it never hides data points
+        error_text = "\n".join([
+            "Fit error",
+            f"RMSE: {rmse_val:.3g} Ω",
+            f"MAE: {mae_val:.3g} Ω",
+            f"Mean rel.: {100 * rel_err.mean():.3g} %",
+            f"Max rel.: {100 * rel_err[worst]:.3g} %",
+            f"Pseudo χ²: {pseudo_chi2:.3g}",
+        ])
+        ax_nyq_fit.text(
+            1.03, 1.0, error_text,
+            transform=ax_nyq_fit.transAxes,      # (0,0)-(1,1) = the plot area
+            va="top", ha="left",
+            bbox=dict(boxstyle="round", facecolor="white", edgecolor="grey"),
+        )
         st.pyplot(fig_nyq_fit)
         report_figures.append(("Nyquist: data vs fitted model", figure_to_png(fig_nyq_fit)))
 
@@ -449,16 +519,30 @@ if uploaded_file is not None:
         st.pyplot(fig_bode_fit)
         report_figures.append(("Bode: data vs fitted model", figure_to_png(fig_bode_fit)))
 
+        # Residual plot: what the fit does NOT explain, frequency by frequency
+        st.subheader("Residuals: data minus fit")
+        res_percent = 100 * (Z_data - Z_fit) / np.abs(Z_data)
+
+        fig_res, ax_res = plt.subplots(figsize=(8, 3.5))
+        ax_res.semilogx(frequencies, res_percent.real, "o", markersize=3, label="Real part (Z')")
+        ax_res.semilogx(frequencies, res_percent.imag, "x", markersize=3, label="Imaginary part (Z'')")
+        ax_res.axhline(0, color="black", linewidth=1)   # zero = perfect agreement
+        ax_res.set_xlabel("Frequency (Hz)")
+        ax_res.set_ylabel("Residual (% of |Z|)")
+        ax_res.legend()
+        ax_res.grid(True)
+
+        st.pyplot(fig_res)
+        report_figures.append(("Relative residuals vs frequency", figure_to_png(fig_res)))
+        st.caption(
+            "Points scattered randomly around zero: the circuit captures the trend. "
+            "A wave or a drift over a frequency range: something is not described "
+            "(wrong circuit, or a problem in the measurement)."
+        )
+
         # -----------------------------------------------------
         # Export the whole analysis as a PDF report
         # -----------------------------------------------------
-        
-        # Report formats offered in the export list: label -> MIME type of the download
-        REPORT_FORMATS = {
-                    "PDF": "application/pdf",
-                    "Word (.docx)": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                     }
-
         st.subheader("Export report")
         st.caption(
             "PDF and Word report with the fit parameters, the measured features, "
@@ -475,8 +559,15 @@ if uploaded_file is not None:
                 blocks = build_eis_report_blocks(
                     model_name=model_name,
                     popt=popt,
-                    rmse=rmse_val,
-                    chi2=chi2_val,
+                    errors={
+                        "rmse": rmse_val,
+                        "mae": mae_val,
+                        "mean_rel": rel_err.mean(),
+                        "max_rel": rel_err[worst],
+                        "worst_freq": frequencies[worst],
+                        "pseudo_chi2": pseudo_chi2,
+                    },
+                    std_err=std_err,
                     param_labels=param_labels,
                     feat=feat,
                     results=results,

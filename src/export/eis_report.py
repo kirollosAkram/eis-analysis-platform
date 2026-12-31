@@ -28,8 +28,8 @@ The report mirrors the three levels used everywhere in the project:
     2. measurable EIS features (read from the data, no model)
     3. interpretation          (derived quantities + their assumptions)
 
-Every number comes from the existing modules (fit_model, rmse_complex,
-chi_square, extract_features, interpret_randles); nothing is computed here.
+Every number comes from the existing modules (fit_model, the functions of metrics.py,
+extract_features, interpret_randles); nothing is computed here.
 
 Expected location: src/export/eis_report.py
 """
@@ -56,12 +56,13 @@ def _num(x: float) -> str:
 # One small function per section, so each part can be read (and changed) alone
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _section_fit(param_labels, popt, rmse, chi2) -> list:
-    blocks = [
+def _section_fit(param_labels, popt, std_err, errors) -> list:
+    blocks: list = [
         ("h2", "1. Equivalent-circuit fit"),
         ("note", "Electrical parameters of the chosen model, found by "
                  "least-squares fitting. They describe the circuit, not yet "
-                 "the chemistry."),
+                 "the chemistry. The value after ± is the standard error: it "
+                 "assumes the model is correct."),
     ]
     for i, value in enumerate(popt):
         # param_labels = [("R_s", "Ω"), ...]; fall back to p1, p2... if missing
@@ -69,10 +70,23 @@ def _section_fit(param_labels, popt, rmse, chi2) -> list:
             label, unit = param_labels[i]
         else:
             label, unit = f"p{i + 1}", ""
-        blocks.append(("kv", f"${label}$", f"{_num(value)} {unit}".strip()))
+        text = f"{_num(value)} {unit}".strip()
+        if std_err is not None:
+            text += f" ± {_num(std_err[i])} {unit}".rstrip()
+        blocks.append(("kv", f"${label}$", text))
 
-    blocks.append(("kv", "RMSE (complex)", f"{_num(rmse)} Ω"))
-    blocks.append(("kv", "χ² (σ = 1)", _num(chi2)))
+    blocks += [
+        ("h3", "Fit error"),
+        ("kv", "RMSE (complex)", f"{_num(errors['rmse'])} Ω"),
+        ("kv", "MAE", f"{_num(errors['mae'])} Ω"),
+        ("kv", "Mean relative error", f"{100 * errors['mean_rel']:.3g} %"),
+        ("kv", "Max relative error",
+         f"{100 * errors['max_rel']:.3g} % (at {_num(errors['worst_freq'])} Hz)"),
+        ("kv", "Pseudo χ²", _num(errors["pseudo_chi2"])),
+        ("note", "Relative error: $|Z_{data} - Z_{fit}| / |Z_{data}|$. "
+                 "Pseudo χ² is the sum of its squares: 0 is a perfect fit, "
+                 "there is no upper limit, and it grows with the number of points."),
+    ]
     return blocks
 
 
@@ -107,7 +121,7 @@ def _section_features(feat) -> list:
 
 
 def _section_interpretation(results, inputs, check) -> list:
-    blocks = [
+    blocks: list = [
         ("h2", "3. Electrochemical interpretation"),
         ("note", "Derived quantities. Each one is valid only under the "
                  "assumptions listed with it."),
@@ -182,8 +196,8 @@ def _section_figures(figures) -> list:
 def build_eis_report_blocks(
     model_name: str,
     popt,
-    rmse: float,
-    chi2: float,
+    errors: dict,
+    std_err=None,
     param_labels: list | None = None,
     feat=None,
     results: list | None = None,
@@ -198,7 +212,10 @@ def build_eis_report_blocks(
     Parameters
     ----------
     model_name   : e.g. "Randles (Rs + Rct‖Cdl)"
-    popt, rmse, chi2 : fit output and metrics
+    popt         : best-fit parameters
+    errors       : dict with keys "rmse", "mae", "mean_rel", "max_rel"
+                   (fractions), "worst_freq" (Hz) and "pseudo_chi2"
+    std_err      : standard errors, same order as popt (optional)
     param_labels : [(label, unit), ...] in the same order as popt;
                    labels are LaTeX without the $ signs, e.g. ("R_s", "Ω")
     feat         : features object from extract_features (optional)
@@ -217,7 +234,7 @@ def build_eis_report_blocks(
     blocks += [("note", f"Generated on {datetime.now():%Y-%m-%d %H:%M}"),
                ("separator",)]
 
-    blocks += _section_fit(param_labels, popt, rmse, chi2)
+    blocks += _section_fit(param_labels, popt, std_err, errors)
     if feat is not None:
         blocks += _section_features(feat)
     if results:

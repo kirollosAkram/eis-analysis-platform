@@ -31,8 +31,7 @@ The central idea of the project is a strict separation of three levels: what is 
 7. [Expected results](#7-expected-results)
 8. [Limitations and assumptions](#8-limitations-and-assumptions)
 9. [Skills developed](#9-skills-developed)
-10. [Future work](#10-future-work)
-11. [Author and license](#11-author-and-license)
+10. [Author and license](#10-author-and-license)
 
 ---
 
@@ -84,7 +83,7 @@ An equivalent-circuit fit yields **electrical parameters** ($R_s$, $R_{ct}$, $C_
 2. **Preprocess** experimental impedance data: format validation, removal of invalid values, optional smoothing.
 3. **Visualise** spectra: Nyquist ($Z'$ vs $-Z''$) and Bode (magnitude and phase) plots.
 4. **Extract model-free features** directly from the data: $R_{high}$, $R_{low}$, $R_{low}-R_{high}$, $f_{apex}$.
-5. **Fit** an equivalent circuit by non-linear least squares and **quantify fit quality** (RMSE, MAE, $\chi^2$).
+5. **Fit** an equivalent circuit by non-linear least squares and **quantify fit quality** (RMSE, MAE, relative error, pseudo $\chi^2$, residual plot).
 6. **Interpret** the fitted parameters as derived electrochemical quantities, each accompanied by its formula, its validity assumptions and data-dependent remarks.
 7. **Expose everything** through an interactive application.
 8. **Export** the complete analysis (parameters, features, interpretation, figures) as a self-contained **PDF or Word report**.
@@ -100,7 +99,7 @@ The processing pipeline is organised into distinct levels, on purpose.
         │
         ▼
  ┌─────────────────────┐
- │ 1. Preprocessing    │  validation, cleaning, optional smoothing
+ │ 1. Preprocessing    │  validation, cleaning
  └─────────┬───────────┘
            ▼
  ┌─────────────────────┐
@@ -110,7 +109,7 @@ The processing pipeline is organised into distinct levels, on purpose.
            ▼
  ┌─────────────────────┐
  │ 3. Fitting          │  electrical parameters:
- │    (equiv. circuit) │  Rs, Rct, Cdl  + RMSE, χ²
+ │    (equiv. circuit) │  Rs, Rct, Cdl  + fit errors
  └─────────┬───────────┘
            ▼
  ┌─────────────────────┐
@@ -128,10 +127,10 @@ The processing pipeline is organised into distinct levels, on purpose.
 
 - Validation of the required columns (`frequency`, `real`, `imag`) and sorting by increasing frequency.
 - Removal of rows containing `NaN`, `±inf` or non-strictly-positive frequencies.
-- Optional smoothing by a centred moving average, applied only to small-amplitude signals.
+- Optional smoothing by a centred moving average, applied only to small-amplitude signals (not used by the application).
 - A wrapper function (`preprocess_impedance`) accepts either a file path or a `DataFrame`, so it can be used directly from the Streamlit interface.
 
-> Smoothing removes the points at the ends of the frequency range, and the real-axis intercepts depend directly on those points. Model-free feature extraction is therefore performed on the **unsmoothed data**.
+> The application works on **unsmoothed data**, so that the plots, the features, the fit and the error measures all describe the measured points. Smoothing removes points at the ends of the frequency range and hides noise.
 
 ### 3.2 Simulation (`simulation/`)
 
@@ -156,15 +155,19 @@ The fit uses `scipy.optimize.curve_fit` with two design choices motivated by the
 
 ### 3.5 Quality metrics (`analysis/metrics.py`)
 
-For complex residuals $r_i = Z_i^{data} - Z_i^{model}$:
+For complex residuals $r_i = Z_i^{data} - Z_i^{model}$ and relative errors $e_i = |r_i| / |Z_i^{data}|$:
 
 $$
 \text{RMSE} = \sqrt{\frac{1}{N}\sum_i |r_i|^2}, \qquad
 \text{MAE} = \frac{1}{N}\sum_i |r_i|, \qquad
-\chi^2 = \sum_i \left(\frac{|r_i|}{\sigma}\right)^2
+\chi^2_{pseudo} = \sum_i e_i^2
 $$
 
-By default $\sigma = 1$: the reported $\chi^2$ is a relative indicator, not a statistical test, until the actual measurement noise is estimated.
+The application shows RMSE and MAE (in Ω), the mean and maximum relative error (with the frequency of the worst point) and the pseudo $\chi^2$. The pseudo $\chi^2$ is zero for a perfect fit, has no upper limit and grows with the number of points, so it should only be compared between fits of the same data.
+
+The **residual plot** shows $r_i / |Z_i^{data}|$ (real and imaginary parts, in %) against frequency. Random scatter around zero means the circuit captures the trend; a wave or drift points to a missing process or a measurement problem.
+
+The fit itself minimises the unweighted sum of $|r_i|^2$; the relative measures are used to judge it, not to perform it.
 
 ### 3.6 Model-free features (`analysis/features.py`)
 
@@ -186,7 +189,7 @@ Comparing $f_c$ (from the fit) with $f_{apex}$ (measured) provides an **internal
 
 ### 3.8 Interactive application (`app/streamlit_app.py`)
 
-A Streamlit interface that ties everything together: CSV upload, model selection, initial guesses, Nyquist/Bode plots (data, then data vs fit), model-free features, fit results, an interpretation panel with expandable formulas and assumptions, and the report export panel.
+A Streamlit interface that ties everything together: CSV upload, model selection, initial guesses, Nyquist/Bode plots (data, then data vs fit), model-free features, a table of named parameters with standard errors and meanings, fit error measures, a residual plot, an interpretation panel with expandable formulas and assumptions, and the report export panel.
 
 ### 3.9 Report export (`export/`)
 
@@ -195,7 +198,7 @@ The analysis can be exported as a **PDF** or a **Word (.docx)** report. The user
 The key design decision is to **write the report content only once**. The export is split into three layers:
 
 ```
- Analysis results                    eis_report.py                 report_pdf.py  → PDF
+ Analysis results                    eis_report.py                 report_pdf.py     → PDF
  (fit, features,   ───────►  list of "blocks" (WHAT)  ───────► interpretation, figures)
                                      │                           report_docx.py    → Word
                                      └── latex_text.py (math helpers shared by both renderers)
@@ -210,17 +213,17 @@ The key design decision is to **write the report content only once**. The export
 
 **Report content.** The report mirrors the three levels used everywhere in the project:
 
-1. **Equivalent-circuit fit**: fitted parameters, RMSE and $\chi^2$ (electrical level).
+1. **Equivalent-circuit fit**: named parameters with standard errors, then RMSE, MAE, mean and maximum relative error and pseudo $\chi^2$ (electrical level).
 2. **Measured EIS features**: $R_{high}$, $R_{low}$, $R_{low}-R_{high}$, $f_{apex}$, with the same *reliability warnings* the application shows (the report never hides them).
 3. **Electrochemical interpretation**: inputs provided by the user (area, temperature, $n$, geometry), assumptions shared by several results written once and numbered **A1, A2…** (each result then only points to them), then each derived quantity with its value, formula, additional assumptions and notes, and finally the fit-vs-data consistency check.
-4. **Figures**: every plot shown in the application (Nyquist and Bode of the data, then data vs fit), two per row.
+4. **Figures**: every plot shown in the application (Nyquist and Bode of the data, data vs fit, residuals), two per row.
 
 Optional sections are skipped when their inputs are missing (for example, no interpretation for a non-Randles model).
 
 **How formulas are handled.** PDF and Word libraries cannot read LaTeX, so two techniques are used:
 
 - **Display formulas** (the large centred ones) are rendered to a transparent PNG with Matplotlib's math engine (`mathtext`, Computer Modern font). The **LaTeX source** is printed in small grey text underneath, so it can be copied. In Word it can be turned into a native equation: press `Alt` + `=`, paste the LaTeX source, then press `Space`.
-- **Inline math** inside sentences (`$\tau$`, `$R_{ct}$`, `$F/cm^2$`) is converted to plain text pieces tagged *normal / subscript / superscript*, which each renderer writes with its own sub/superscript feature. Only the LaTeX subset used by this project is supported (Greek letters, subscripts, superscripts, `\frac`, spacing commands, a few operators); an unknown command is shown as its bare name instead of crashing.
+- **Inline math** inside sentences ($`\tau`$, $`R_{ct}`$, $`F/cm^2`$) is converted to plain text pieces tagged *normal / subscript / superscript*, which each renderer writes with its own sub/superscript feature. Only the LaTeX subset used by this project is supported (Greek letters, subscripts, superscripts, `\frac`, spacing commands, a few operators); an unknown command is shown as its bare name instead of crashing.
 
 **Files produced.** Reports are saved in `results/reports/` as `<data-file>_<model>_<timestamp>.pdf` or `.docx`. In the application, the file paths are stored in `st.session_state`, so the download button survives the rerun triggered by Streamlit, and a report already generated is not lost when switching format. Running a new fit clears the reports, since they would be out of date.
 
@@ -254,7 +257,8 @@ eis-analysis-platform/
 │   ├── models/               # equivalent_circuits.py
 │   ├── processing/           # preprocessing.py
 │   ├── visualization/        # nyquist.py, bode.py
-│   └── analysis/             # fitting, features, interpretation, metrics
+│   ├── analysis/             # fitting, features, interpretation, metrics
+│   └── export/               # eis_report, report_pdf, report_docx, latex_text
 ├── results/
 │   ├── figures/
 │   └── reports/                  # exported PDF / Word reports
@@ -300,7 +304,7 @@ streamlit run app/streamlit_app.py
 1. Upload an impedance CSV file.
 2. Inspect the Nyquist and Bode plots and the model-free features.
 3. Choose an equivalent circuit and enter consistent initial values (guided by $R_{high}$, $R_{low}-R_{high}$ and $f_{apex}$).
-4. Run the fit, assess RMSE and $\chi^2$, and compare data with the model.
+4. Run the fit, assess the error measures and the residual plot, and compare data with the model.
 5. For the Randles model, enter the area, temperature, number of electrons and optionally the cell geometry to obtain the electrochemical quantities.
 6. In the **Export report** panel, choose **PDF** or **Word (.docx)**, click *Generate*, then *Download*.
 
@@ -334,8 +338,8 @@ Nyquist plots show $Z'$ against $-Z''$, following the usual convention.
 **On experimental data.** For each analysed spectrum, the platform produces:
 
 - Nyquist and Bode plots of the data and the fit;
-- fitted parameters $(R_s, R_{ct}, C_{dl})$ with their covariance matrix;
-- quality metrics (RMSE, $\chi^2$);
+- fitted parameters $(R_s, R_{ct}, C_{dl})$ with their standard errors (from the covariance matrix);
+- quality metrics (RMSE, MAE, relative error, pseudo $\chi^2$) and a residual plot;
 - derived quantities ($\tau$, $f_c$, $C_{spec}$, $j_0$, $\kappa$) when the required inputs are provided;
 - for each of these quantities, the explicit list of assumptions under which it is valid;
 - a **PDF or Word report** gathering all of the above, with rendered formulas and the figures.
@@ -354,7 +358,7 @@ These limitations are deliberate and documented in the code; they are part of th
 - **$j_0$ under strict conditions.** The relation $j_0 = RT/(nFR_{ct}A)$ assumes equilibrium, a linear perturbation, a simple reaction and a known electroactive area. If $R_{ct}$ contains other resistive contributions, $j_0$ is underestimated.
 - **Conductivity.** $R_s$ is assumed to be purely electrolytic (excluding contacts, wires and reference-electrode junction), with uniform current distribution.
 - **Plausibility range for $C_{spec}$.** The 5–100 µF/cm² warning is a rule of thumb for flat electrodes in aqueous media: a hint, not a proof.
-- **Relative $\chi^2$.** Without an estimate of $\sigma$ or weighting, $\chi^2$ is not a hypothesis test.
+- **Error measures.** The measurement noise is not estimated, so no value here is a statistical test. Standard errors assume that the circuit is correct and the residuals are independent.
 - **Data consistency validation.** No Kramers-Kronig-type check is implemented yet.
 - **Report formulas.** Only the LaTeX subset used by the project is supported in the export. Display formulas are inserted as images (not native Word equations), and the PDF export depends on the DejaVu fonts being present in `fonts/`.
 
@@ -382,22 +386,7 @@ These limitations are deliberate and documented in the code; they are part of th
 
 ---
 
-## 10. Future work
-
-- Constant-phase element (CPE): $Z_{CPE} = \dfrac{1}{Q(j\omega)^\alpha}$.
-- Warburg impedance and full Randles circuits with diffusion.
-- Data validation with the Kramers-Kronig relations.
-- Weighted fitting and estimation of measurement noise (non-unit $\sigma$).
-- Confidence intervals on derived quantities from the parameter covariance.
-- Automatic initialisation of parameters from model-free features.
-- Automated comparison of several circuits (AIC/BIC information criteria).
-- Unit tests on simulated data (recover the original parameters).
-- Additional export formats (for example Markdown or HTML) by writing a new renderer for the existing block list.
-- Applied example on a real device (sensor, biosensor, modified electrode).
-
----
-
-## 11. Author and license
+## 10. Author and license
 
 **Author:** *Kirolos Morcos* · *ENSISA / Electronics, Electrical Energy and Automation (EEA)*
 

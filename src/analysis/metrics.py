@@ -29,3 +29,22 @@ def chi_square(Z_data: np.ndarray, Z_model: np.ndarray, sigma: float = 1.0):
     """
     res = residuals(Z_data, Z_model)
     return np.sum((np.abs(res) / sigma)**2)
+
+def relative_errors(Z_data: np.ndarray, Z_model: np.ndarray):
+    """
+    Relative error of each frequency point: |Z_data - Z_model| / |Z_data|.
+    Returned as a fraction (0.01 = 1 %). |Z_data| must not be zero.
+    """
+    magnitude = np.abs(Z_data)
+    if np.any(magnitude == 0):
+        raise ValueError("Relative error is undefined where |Z_data| = 0.")
+    return np.abs(residuals(Z_data, Z_model)) / magnitude
+
+def pseudo_chi_square(Z_data: np.ndarray, Z_model: np.ndarray):
+    """
+    Modulus-weighted sum of squared errors, often called pseudo chi-square:
+    sum( |Z_data - Z_model|^2 / |Z_data|^2 )
+    No unit. 0 = perfect fit. It has no upper limit and grows with the number
+    of points, so compare it only between fits of the same data.
+    """
+    return np.sum(relative_errors(Z_data, Z_model)**2)
